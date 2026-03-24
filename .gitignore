@@ -98,7 +98,12 @@ celerybeat-schedule
 
 # Environments
 .env
+.env.*
+!.env.example
 .venv
+
+# Config with real IDs
+config.json
 env/
 venv/
 ENV/

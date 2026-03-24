@@ -1,0 +1,29 @@
+{
+  "channels": {
+    "offtopic": 123,
+    "modlogs": 123,
+    "private_logs": 123,
+    "public_logs": 123,
+    "reaction_roles": 123,
+    "reports": 123,
+    "support": 123,
+    "deals": 123,
+    "rules": 123,
+    "general": 123
+  },
+  "roles": {
+    "administrator": 123,
+    "moderator": 123,
+    "nerds": 123,
+    "birthday": 123,
+    "helpers": 123,
+    "rules": 123,
+    "timeout": 123,
+    "mute": 123,
+    "deals": 123
+  },
+  "features": {
+    "disable_member_join_logging": false,
+    "disable_role_add_logging_for_recent_joiners": false
+  }
+}

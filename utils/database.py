@@ -1,8 +1,8 @@
 import os
 import mongoengine
-from data.model.guild import Guild
-from utils.config import cfg
-from utils.logger import logger
+from data.model import Guild
+from .config import cfg
+from .logging import logger
 
 class Database:
     def __init__(self):
@@ -14,9 +14,7 @@ class Database:
             mongoengine.register_connection(
                 host=os.environ.get("DB_CONNECTION_STRING"), alias="default", name="chromey")
         logger.info("Database connected and loaded successfully!")
-        
         if not Guild.objects(_id=cfg.guild_id):
             raise Exception(f"The database has not been set up for guild {cfg.guild_id}! Please refer to README.md.")
-
 
 db = Database()

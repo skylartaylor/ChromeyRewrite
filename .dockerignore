@@ -1,0 +1,12 @@
+.venv
+.env
+.env.*
+config.json
+.git
+.gitignore
+.skystack
+.claude
+__pycache__
+*.pyc
+tests/
+mongo_data/
