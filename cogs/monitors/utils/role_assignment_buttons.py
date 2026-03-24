@@ -1,0 +1,350 @@
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from data.services.guild_service import guild_service
+from utils import cfg, ChromeyContext, transform_context, PromptData, PromptDataReaction
+from utils.framework import admin_and_up
+
+
+class RoleButton(discord.ui.DynamicItem[discord.ui.Button], template=r'role:(?P<role_id>[0-9]+)'):
+    def __init__(self, role_id: int, label: str = None, emoji: str = None):
+        super().__init__(
+            discord.ui.Button(
+                custom_id=f'role:{role_id}',
+                style=discord.ButtonStyle.primary,
+                label=label,
+                emoji=emoji,
+            )
+        )
+        self.role_id = role_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match):
+        role_id = int(match['role_id'])
+        return cls(role_id)
+
+    async def callback(self, interaction: discord.Interaction):
+        role = interaction.guild.get_role(self.role_id)
+        if role is None:
+            return await interaction.response.send_message("Role not found.", ephemeral=True)
+        if role in interaction.user.roles:
+            await interaction.user.remove_roles(role)
+            await interaction.response.send_message(f"Removed {role.name}", ephemeral=True)
+        else:
+            await interaction.user.add_roles(role)
+            await interaction.response.send_message(f"Added {role.name}", ephemeral=True)
+
+
+class RoleAssignButtons(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    async def cog_load(self):
+        self.bot.add_dynamic_items(RoleButton)
+
+    async def cog_unload(self):
+        self.bot.remove_dynamic_items(RoleButton)
+
+    buttons = app_commands.Group(name="buttons", description="Interact with role buttons", guild_ids=[cfg.guild_id])
+
+    @admin_and_up()
+    @buttons.command(name="post_message", description="Post the button role assignment message")
+    @transform_context
+    async def post_message(self, ctx: ChromeyContext):
+        # timeout is None because we want this view to be persistent
+        channel = ctx.guild.get_channel(
+            cfg.channels.reaction_roles)
+        if channel is None:
+            raise commands.BadArgument("Role assignment channel not found!")
+
+        prompt = PromptData(
+            value_name="description",
+            description="Please enter the content of the embed.",
+            convertor=str,
+            raw=True)
+        res = await ctx.prompt(prompt)
+
+        if res is None:
+            await ctx.send_warning("Cancelled.")
+            return
+
+        description, _ = res
+
+        embed = discord.Embed(
+            description=description.replace("\\n", "\n"), color=discord.Color.blurple())
+        await channel.send(embed=embed)
+        await ctx.send_success(f"Posted in {channel.mention}!")
+
+    @admin_and_up()
+    @buttons.command(name="set", description="Prompt to add role assignment buttons to a message")
+    @transform_context
+    async def _set(self, ctx: ChromeyContext, message_id: str):
+        """Prompt to add multiple reaction roles to a message (admin only)
+
+        Example usage
+        -------------
+        /buttons set <message ID>
+
+        Parameters
+        ----------
+        message_id : int
+            "ID of message to add reactions to"
+        """
+
+        message_id = int(message_id)
+        request_role_channel = ctx.guild.get_channel(
+            cfg.channels.reaction_roles)
+
+        if request_role_channel is None:
+            return
+
+        message = None
+        try:
+            message = await request_role_channel.fetch_message(message_id)
+        except Exception:
+            raise commands.BadArgument("Message not found.")
+
+        if message.author != ctx.me:
+            raise commands.BadArgument("Message must be sent by me, use `/postembed` or `/postbuttonmessage`")
+
+        reaction_mapping = {message.id: {}}
+
+        await ctx.defer()
+        while True:
+            reaction = await self.prompt_for_reaction(ctx, reaction_mapping[message.id])
+
+            if reaction is None:
+                await ctx.send_warning("Timed out waiting for reaction, cancelling.", delete_after=5)
+                return
+            elif str(reaction.emoji) == "\u2705":
+                break
+
+            role = await self.prompt_for_role(ctx, reaction, reaction_mapping[message.id])
+            if role is None:
+                await ctx.send_warning("Cancelled setting reactions.", delete_after=5)
+                return
+
+            reaction_mapping[message.id][str(reaction.emoji)] = role.id
+
+        if not reaction_mapping[message.id].keys():
+            raise commands.BadArgument("Nothing to do.")
+
+        guild_service.add_rero_mapping(reaction_mapping)
+
+        view = discord.ui.View(timeout=None)
+        resulting_reactions_list = ""
+        async with ctx.channel.typing():
+            for r in reaction_mapping[message.id]:
+                resulting_reactions_list += f"Reaction {r} will give role <@&{reaction_mapping[message.id][r]}>\n"
+                role = ctx.guild.get_role(reaction_mapping[message.id][r])
+                view.add_item(RoleButton(role.id, label=role.name, emoji=r))
+            await message.edit(view=view)
+
+        await ctx.send_success(title="Reaction roles set!", description=resulting_reactions_list)
+
+    @admin_and_up()
+    @buttons.command(name="add", description="Add a new role assignment button to a message")
+    @transform_context
+    async def add(self, ctx: ChromeyContext, message_id: str):
+        """Add one new reaction to a given message
+
+        Example usage
+        -------------
+        /buttons add <message ID>
+
+        Parameters
+        ----------
+        message : int
+            "Message to add reaction to"
+        """
+
+        try:
+            message_id = int(message_id)
+        except Exception:
+            raise commands.BadArgument("Message ID must be an int")
+
+        channel = ctx.guild.get_channel(
+            cfg.channels.reaction_roles)
+
+        if channel is None:
+            return
+
+        current = guild_service.get_rero_mapping(str(message_id))
+        if current is None:
+            raise commands.BadArgument(
+                f"Message with ID {message_id} had no reactions set in database. Use `/buttons set` first.")
+
+        reaction_mapping = dict(current)
+
+        message = None
+        try:
+            message = await channel.fetch_message(message_id)
+        except Exception:
+            raise commands.BadArgument("Message not found.")
+
+        if message.author != ctx.me:
+            raise commands.BadArgument("Message must be sent by me, use `/postembed` or `/postbuttonmessage`")
+
+        await ctx.defer()
+        while True:
+            reaction = await self.prompt_for_reaction(ctx, reaction_mapping)
+
+            if reaction is None:
+                await ctx.send_warning("Timed out waiting for reaction, cancelling.", delete_after=5)
+                return
+            elif str(reaction.emoji) in reaction_mapping:
+                raise commands.BadArgument(
+                    f"Reaction {str(reaction)} is already in use on that message.")
+            elif str(reaction.emoji) == "\u2705":
+                await ctx.send_warning("Cancelled adding new reaction.", delete_after=5)
+                return
+
+            role = await self.prompt_for_role(ctx, reaction, reaction_mapping)
+            if role is None:
+                await ctx.send_warning("Cancelled setting reactions.", delete_after=5)
+                return
+            elif role.id in reaction_mapping.values():
+                raise commands.BadArgument(
+                    f"There is already a reaction for {role.mention} on that message.")
+
+            reaction_mapping[str(reaction.emoji)] = role.id
+            break
+
+        guild_service.append_rero_mapping(message_id, reaction_mapping)
+
+        view = discord.ui.View(timeout=None)
+        resulting_reactions_list = ""
+        async with ctx.channel.typing():
+            for r in reaction_mapping:
+                resulting_reactions_list += f"Reaction {r} will give role <@&{reaction_mapping[r]}>\n"
+                role = ctx.guild.get_role(reaction_mapping[r])
+                view.add_item(RoleButton(role.id, label=role.name, emoji=r))
+            await message.edit(view=view)
+        await ctx.send_success(title="Added new reaction!", description=resulting_reactions_list)
+
+    async def prompt_for_reaction(self, ctx, reactions):
+        text = "Please add the reaction to this message that you want to watch for (or :white_check_mark: to finish or cancel if nothing set so far)"
+        if reactions:
+            text += "\n\n**Current reactions**"
+            for r in reactions:
+                text += f"\n{r} <@&{reactions[r]}>"
+
+        prompt_reaction_message = await ctx.send_success(description=text, title="Reaction roles")
+        prompt_reaction = PromptDataReaction(
+            message=prompt_reaction_message,
+            reactions=[],
+            timeout=30,
+            raw_emoji=True)
+
+        reaction, _ = await ctx.prompt_reaction(prompt_reaction)
+        return reaction
+
+    async def prompt_for_role(self, ctx, current_reaction, reactions):
+        text = f"Please enter a role ID to use for {current_reaction} (or 'cancel' to stop)"
+        if reactions:
+            text += "\n\n**Current reactions**"
+            for r in reactions:
+                text += f"\n{r} <@&{reactions[r]}>"
+
+        prompt_role = PromptData(value_name="role to give", description=text,
+                                 convertor=commands.converter.RoleConverter().convert)
+
+        return await ctx.prompt(prompt_role)
+
+    @admin_and_up()
+    @buttons.command(name="move", description="Move buttons from one message to another")
+    @transform_context
+    async def move(self, ctx: ChromeyContext, before: str, after: str):
+        """Move reactions from one message to another.
+
+        Example use
+        -----------
+        /buttons move <before message ID> <after message ID>
+
+        Parameters
+        ----------
+        before : int
+            "ID of before messsage"
+        after : int
+            "ID of after message"
+        """
+
+        before, after = int(before), int(after)
+
+        if before == after:
+            raise commands.BadArgument("I can't move to the same message.")
+
+        channel = ctx.guild.get_channel(
+            cfg.channels.reaction_roles)
+
+        if channel is None:
+            return
+
+        rero_mapping = guild_service.get_rero_mapping(str(before))
+        if rero_mapping is None:
+            raise commands.BadArgument(
+                f"Message with ID {before} had no reactions set in database.")
+
+        try:
+            after_message = await channel.fetch_message(after)
+        except Exception:
+            raise commands.BadArgument(f"Message with ID {after} not found.")
+
+        try:
+            before_message = await channel.fetch_message(before)
+        except Exception:
+            raise commands.BadArgument(f"Message with ID {before} not found.")
+
+        rero_mapping = {after: rero_mapping}
+
+        guild_service.add_rero_mapping(rero_mapping)
+        guild_service.delete_rero_mapping(before)
+
+        await before_message.edit(view=None)
+
+        resulting_reactions_list = "Done! We added the following emotes:\n"
+        view = discord.ui.View(timeout=None)
+        async with ctx.channel.typing():
+            for r in rero_mapping[after]:
+                resulting_reactions_list += f"Reaction {r} will give role <@&{rero_mapping[after][r]}>\n"
+                role = ctx.guild.get_role(rero_mapping[after][r])
+                view.add_item(RoleButton(role.id, label=role.name, emoji=r))
+            await after_message.edit(view=view)
+
+        await ctx.send_success(title="Reaction roles moved!", description=resulting_reactions_list)
+
+    @admin_and_up()
+    @buttons.command(name="repost", description="Repost all buttons")
+    @transform_context
+    async def repost(self, ctx: ChromeyContext):
+        """Repost all reactions to messages with reaction roles (admin only)
+        """
+
+        channel = ctx.guild.get_channel(
+            cfg.channels.reaction_roles)
+
+        if channel is None:
+            return
+
+        rero_mapping = guild_service.all_rero_mappings()
+        if rero_mapping is None or rero_mapping == {}:
+            raise commands.BadArgument("Nothing to do.")
+
+        async with ctx.channel.typing():
+            for m in rero_mapping:
+                try:
+                    message = await channel.fetch_message(int(m))
+                except Exception:
+                    continue
+                view = discord.ui.View(timeout=None)
+                for r in rero_mapping[m]:
+                    role = ctx.guild.get_role(rero_mapping[m][r])
+                    view.add_item(RoleButton(role.id, label=role.name, emoji=r))
+                await message.edit(view=view)
+
+        await ctx.send_success("Done!")
+
+
+async def setup(bot):
+    await bot.add_cog(RoleAssignButtons(bot))
