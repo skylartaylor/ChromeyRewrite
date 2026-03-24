@@ -5,3 +5,4 @@ class FilterWord(mongoengine.EmbeddedDocument):
     bypass               = mongoengine.IntField(required=True)
     word                 = mongoengine.StringField(required=True)
     false_positive       = mongoengine.BooleanField(default=False)
+    silent_filter        = mongoengine.BooleanField(default=False)

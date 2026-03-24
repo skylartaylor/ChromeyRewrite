@@ -5,7 +5,7 @@ from data.services.guild_service import guild_service
 from data.services.user_service import user_service
 from discord.utils import format_dt
 from utils.config import cfg
-from utils.context import ChromeyOldContext
+# ChromeyOldContext removed in discord.py port — views use bot/channel directly
 from utils.views.report import (RaidPhraseReportActions, ReportActions,
                                 SpamReportActions)
 
@@ -26,7 +26,7 @@ async def report(bot: discord.Client, message: discord.Message, word: str, invit
 
     """
     db_guild = guild_service.get_guild()
-    channel = message.guild.get_channel(db_guild.channel_reports)
+    channel = message.guild.get_channel(cfg.channels.reports)
 
     ping_string = prepare_ping_string(db_guild, message)
     view = ReportActions(message.author)
@@ -38,8 +38,7 @@ async def report(bot: discord.Client, message: discord.Message, word: str, invit
         embed = prepare_embed(message, word)
         report_msg = await channel.send(ping_string, embed=embed, view=view)
 
-    ctx = await bot.get_context(report_msg, cls=ChromeyOldContext)
-    await view.start(ctx)
+    view.message = report_msg
 
 async def manual_report(bot: discord.Client, mod: discord.Member, target: Union[discord.Message, discord.Member] = None):
     """Deals with a report
@@ -55,7 +54,7 @@ async def manual_report(bot: discord.Client, mod: discord.Member, target: Union[
 
     """
     db_guild = guild_service.get_guild()
-    channel = target.guild.get_channel(db_guild.channel_reports)
+    channel = target.guild.get_channel(cfg.channels.reports)
 
     ping_string = f"{mod.mention} reported a member"
     if isinstance(target, discord.Message):
@@ -66,8 +65,7 @@ async def manual_report(bot: discord.Client, mod: discord.Member, target: Union[
     embed = prepare_embed(target, title="A moderator reported a member")
     report_msg = await channel.send(ping_string, embed=embed, view=view)
 
-    ctx = await bot.get_context(report_msg, cls=ChromeyOldContext)
-    await view.start(ctx)
+    view.message = report_msg
 
 
 async def report_raid_phrase(bot: discord.Client, message: discord.Message, domain: str):
@@ -86,7 +84,7 @@ async def report_raid_phrase(bot: discord.Client, message: discord.Message, doma
 
     """
     db_guild = guild_service.get_guild()
-    channel = message.guild.get_channel(db_guild.channel_reports)
+    channel = message.guild.get_channel(cfg.channels.reports)
 
     ping_string = prepare_ping_string(db_guild, message)
     view = RaidPhraseReportActions(message.author, domain)
@@ -95,13 +93,12 @@ async def report_raid_phrase(bot: discord.Client, message: discord.Message, doma
         message, domain, title=f"Possible new raid phrase detected\n{domain}")
     report_msg = await channel.send(ping_string, embed=embed, view=view)
 
-    ctx = await bot.get_context(report_msg, cls=ChromeyOldContext)
-    await view.start(ctx)
+    view.message = report_msg
 
 
 async def report_spam(bot, msg, user, title):
     db_guild = guild_service.get_guild()
-    channel = msg.guild.get_channel(db_guild.channel_reports)
+    channel = msg.guild.get_channel(cfg.channels.reports)
     ping_string = prepare_ping_string(db_guild, msg)
 
     view = SpamReportActions(user)
@@ -109,8 +106,7 @@ async def report_spam(bot, msg, user, title):
 
     report_msg = await channel.send(ping_string, embed=embed, view=view)
 
-    ctx = await bot.get_context(report_msg, cls=ChromeyOldContext)
-    await view.start(ctx)
+    view.message = report_msg
 
 
 async def report_raid(user, msg=None):
@@ -124,8 +120,8 @@ async def report_raid(user, msg=None):
         embed.add_field(name="Message", value=msg.content, inline=False)
 
     db_guild = guild_service.get_guild()
-    reports_channel = user.guild.get_channel(db_guild.channel_reports)
-    await reports_channel.send(f"<@&{db_guild.role_moderator}>", embed=embed, allowed_mentions=discord.AllowedMentions(roles=True))
+    reports_channel = user.guild.get_channel(cfg.channels.reports)
+    await reports_channel.send(f"<@&{cfg.roles.moderator}>", embed=embed, allowed_mentions=discord.AllowedMentions(roles=True))
 
 
 def prepare_ping_string(db_guild, message):
@@ -143,7 +139,7 @@ def prepare_ping_string(db_guild, message):
     if cfg.dev:
         return ping_string
     
-    role = message.guild.get_role(db_guild.role_moderator)
+    role = message.guild.get_role(cfg.roles.moderator)
     for member in role.members:
         offline_ping = (user_service.get_user(member.id)).offline_report_ping
         if member.status == discord.Status.online or offline_ping:

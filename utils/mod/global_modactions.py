@@ -91,7 +91,7 @@ async def unmute(ctx, member, reason: str = "No reason.") -> None:
     db_guild = guild_service.get_guild()
 
     try:
-        await member.remove_timeout()
+        await member.edit(timed_out_until=None)
         ctx.tasks.cancel_unmute(member.id)
     except Exception:
         pass

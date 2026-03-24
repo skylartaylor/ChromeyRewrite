@@ -59,7 +59,7 @@ async def notify_user(user, text, log):
         await user.send(text, embed=log)
     except Exception:
         db_guild = guild_service.get_guild()
-        channel = user.guild.get_channel(db_guild.channel_offtopic)
+        channel = user.guild.get_channel(cfg.channels.offtopic)
         if channel is None:
             return
         await channel.send(f"{user.mention}, I tried to DM you this but your DMs are closed!\n{text}", embed=log)
@@ -86,7 +86,7 @@ async def notify_user_warn(ctx: ChromeyContext, user: discord.User, log):
             await user.send(f"You were warned in {ctx.guild.name}.", embed=log)
         except Exception:
             db_guild = guild_service.get_guild()
-            channel = user.guild.get_channel(db_guild.channel_offtopic)
+            channel = user.guild.get_channel(cfg.channels.offtopic)
             if channel is None:
                 return
             await channel.send(f"{user.mention}, I tried to DM you this but your DMs are closed!\nYou were warned in {ctx.guild.name}.", embed=log)
@@ -109,7 +109,7 @@ async def submit_mod_log(ctx: ChromeyContext, db_guild: Guild, user: Union[disco
         "Embed to send"
     """
     modlogs_chan = ctx.guild.get_channel(
-        db_guild.channel_modlogs)
+        cfg.channels.modlogs)
     if modlogs_chan:
         log.remove_author()
         log.set_thumbnail(url=user.display_avatar)

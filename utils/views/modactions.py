@@ -92,39 +92,39 @@ class ModViewReport(ui.View):
         return True
 
     @ui.button(label="piracy", style=discord.ButtonStyle.primary)
-    async def piracy(self, button: ui.Button, interaction: discord.Interaction):
+    async def piracy(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "piracy")
 
     @ui.button(label="slurs", style=discord.ButtonStyle.primary)
-    async def slurs(self, button: ui.Button, interaction: discord.Interaction):
+    async def slurs(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "slurs")
 
     @ui.button(label="filter bypass", style=discord.ButtonStyle.primary)
-    async def filter_bypass(self, button: ui.Button, interaction: discord.Interaction):
+    async def filter_bypass(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "filter bypass")
 
     @ui.button(label="rule 1", style=discord.ButtonStyle.primary)
-    async def rule_one(self, button: ui.Button, interaction: discord.Interaction):
+    async def rule_one(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "rule 1")
 
     @ui.button(label="rule 5", style=discord.ButtonStyle.primary)
-    async def rule_five(self, button: ui.Button, interaction: discord.Interaction):
+    async def rule_five(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "rule 5")
 
     @ui.button(label="ads", style=discord.ButtonStyle.primary)
-    async def ads(self, button: ui.Button, interaction: discord.Interaction):
+    async def ads(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "ads")
 
     @ui.button(label="scam", style=discord.ButtonStyle.primary)
-    async def scam(self, button: ui.Button, interaction: discord.Interaction):
+    async def scam(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "scam")
 
     @ui.button(label="troll", style=discord.ButtonStyle.primary)
-    async def troll(self, button: ui.Button, interaction: discord.Interaction):
+    async def troll(self, interaction: discord.Interaction, button: ui.Button):
         await self.handle_interaction(interaction, "troll")
 
     @ui.button(label="Other...", style=discord.ButtonStyle.primary)
-    async def other(self, button: ui.Button, interaction: discord.Interaction):
+    async def other(self, interaction: discord.Interaction, button: ui.Button):
         if not self.check(interaction):
             return
 
@@ -141,7 +141,7 @@ class ModViewReport(ui.View):
         await self.post_cleanup()
 
     @ui.button(emoji="❌", label="Cancel", style=discord.ButtonStyle.primary)
-    async def cancel(self, button: ui.Button, interaction: discord.Interaction):
+    async def cancel(self, interaction: discord.Interaction, button: ui.Button):
         if not self.check(interaction):
             return
 

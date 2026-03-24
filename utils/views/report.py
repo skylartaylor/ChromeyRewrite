@@ -3,9 +3,9 @@ from discord import ui
 from discord.ext.commands import Context
 import pytimeparse
 from data.services.guild_service import guild_service
-from utils.context import ChromeyOldContext, PromptData
+from utils.context import PromptData
 from utils.mod.global_modactions import ban, mute, unmute, warn
-from utils.permissions.permissions import permissions
+from utils.framework.permissions import gatekeeper
 from utils.views.modactions import ModViewReport
 
 class ReportActions(ui.View):
@@ -18,7 +18,7 @@ class ReportActions(ui.View):
         # await self.wait()
         
     def check(self, interaction: discord.Interaction):
-        if not permissions.has(self.target_member.guild, interaction.user, 2):
+        if not gatekeeper.has(self.target_member.guild, interaction.user, 2):
             return False
         return True
 
@@ -115,7 +115,7 @@ class RaidPhraseReportActions(ui.View):
         await self.wait()
         
     def check(self, interaction: discord.Interaction):
-        if not permissions.has(self.target_member.guild, interaction.user, 2):
+        if not gatekeeper.has(self.target_member.guild, interaction.user, 2):
             return False
         return True
 
@@ -139,7 +139,7 @@ class RaidPhraseReportActions(ui.View):
 
         self.ctx.author = self.ctx.message.author = interaction.user
         try:
-            await self.target_member.remove_timeout()
+            await self.target_member.edit(timed_out_until=None)
             await ban(self.ctx, self.target_member, reason="Raid phrase detected", extra_text="We detected that your account was hacked as it posted a scam text in our server. We have banned and unbanned you to delete all of your scam messages. Please secure your account, then you can rejon using https://discord.gg/chromeos.")
             await self.ctx.guild.unban(discord.Object(id=self.target_member.id))
             self.ctx.bot.ban_cache.unban(self.target_member.id)
@@ -164,7 +164,7 @@ class SpamReportActions(ui.View):
         await self.wait()
         
     def check(self, interaction: discord.Interaction):
-        if not permissions.has(self.target_member.guild, interaction.user, 2):
+        if not gatekeeper.has(self.target_member.guild, interaction.user, 2):
             return False
         return True
 
@@ -206,7 +206,7 @@ class SpamReportActions(ui.View):
         await interaction.response.defer()
         self.ctx.author = interaction.user
         duration = await self.ctx.prompt(prompt_data)
-        await self.target_member.remove_timeout()
+        await self.target_member.edit(timed_out_until=None)
         self.ctx.bot.tasks.cancel_unmute(self.target_member.id)
         await mute(self.ctx, self.target_member, duration, reason="A moderator has reviewed your spam report.")
         await self.ctx.message.delete()

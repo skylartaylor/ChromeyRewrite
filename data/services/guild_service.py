@@ -5,6 +5,30 @@ from utils.config import cfg
 
 
 class GuildService:
+    async def get_filtered_words(self):
+        """Returns the list of filtered words from the guild document.
+
+        Returns
+        -------
+        list
+            The list of FilterWord embedded documents.
+        """
+        import asyncio
+        guild = await asyncio.to_thread(self.get_guild)
+        return guild.filter_words
+
+    async def get_raid_phrases(self):
+        """Returns the list of raid phrases from the guild document.
+
+        Returns
+        -------
+        list
+            The list of FilterWord embedded documents used as raid phrases.
+        """
+        import asyncio
+        guild = await asyncio.to_thread(self.get_guild)
+        return guild.raid_phrases
+
     def get_guild(self) -> Guild:
         """Returns the state of the main guild from the database.
 

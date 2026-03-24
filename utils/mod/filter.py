@@ -4,7 +4,7 @@ from typing import List
 from fold_to_ascii import fold
 from data.model.filterword import FilterWord
 from data.services.guild_service import guild_service
-from utils.permissions.permissions import permissions
+from utils.framework.permissions import gatekeeper
 
 def find_triggered_filters(input, member: discord.Member) -> List[FilterWord]:
     """
@@ -28,7 +28,7 @@ def find_triggered_filters(input, member: discord.Member) -> List[FilterWord]:
 
     words_found = []
     for word in db_guild.filter_words:
-        if permissions.has(member.guild, member, word.bypass):
+        if gatekeeper.has(member.guild, member, word.bypass):
             continue
 
         filter_word_without_spaces = "".join(word.word.lower().split())

@@ -6,6 +6,7 @@ class User(mongoengine.Document):
     offline_report_ping = mongoengine.BooleanField(default=False, required=True)
     raid_verified       = mongoengine.BooleanField(default=False, required=True)
     sticky_roles        = mongoengine.ListField(default=[])
+    command_bans        = mongoengine.DictField(default={})
 
     karma                  = mongoengine.IntField(required=True, default=0)
     karma_received_history = mongoengine.ListField(default=[])

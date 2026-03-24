@@ -3,11 +3,11 @@ from typing import Callable, Union
 
 import discord
 from discord import ui
-from utils.context import ChromeyContext, ChromeyOldContext
+from utils.context import ChromeyContext
 
 
 class Menu(ui.View):
-    def __init__(self, ctx: Union[ChromeyContext, ChromeyOldContext], entries: list, per_page: int, page_formatter: Callable[[Union[ChromeyContext, ChromeyOldContext], list, int, list], None], whisper: bool, show_skip_buttons: bool = True, start_page=1, non_interaction_message=None, timeout_function=None):
+    def __init__(self, ctx: ChromeyContext, entries: list, per_page: int, page_formatter: Callable[[ChromeyContext, list, int, list], None], whisper: bool, show_skip_buttons: bool = True, start_page=1, non_interaction_message=None, timeout_function=None):
         super().__init__(timeout=60)
 
         self.ctx = ctx
