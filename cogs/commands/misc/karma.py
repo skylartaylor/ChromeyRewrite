@@ -1,18 +1,17 @@
 import datetime
-import traceback
 import typing
 
 import discord
 import humanize
-from data.services.user_service import user_service
+from discord import app_commands
 from discord.ext import commands
-from utils.logger import logger
-from utils.config import cfg
-from utils.context import ChromeyContext
-from utils.permissions.permissions import permissions
-from utils.permissions.checks import PermissionsFailure, mod_and_up, nerds_and_up
-from utils.permissions.slash_perms import slash_perms
+
+from data.services.user_service import user_service
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, mod_and_up, nerds_and_up
+from utils.framework.permissions import gatekeeper
 from utils.views.menu import Menu
+
 
 def format_history_page(ctx, entries, current_page, all_pages):
     embed = discord.Embed(
@@ -26,9 +25,10 @@ def format_history_page(ctx, entries, current_page, all_pages):
         else:
             embed.add_field(
                 name=f'{humanize.naturaltime(v["date"])}', value=f'{invoker_text} gave {v["amount"]} karma to {ctx.invokee.mention}\n**Reason**: {v["reason"]}', inline=False)
-    
+
     embed.set_footer(text=f'Page {current_page}/{len(all_pages)}')
     return embed
+
 
 def format_modhistory_page(ctx, entries, current_page, all_pages):
     embed = discord.Embed(
@@ -42,15 +42,16 @@ def format_modhistory_page(ctx, entries, current_page, all_pages):
         else:
             embed.add_field(
                 name=f'{humanize.naturaltime(v["date"])}', value=f'{ctx.invoker} gave {v["amount"]} karma to {target}\n**Reason**: {v["reason"]}', inline=False)
-    
+
     embed.set_footer(text=f'Page {current_page}/{len(all_pages)}')
     return embed
+
 
 def format_leaderboard_page(ctx, entries, current_page, all_pages):
     embed = discord.Embed(
         title=f'Leaderboard: Page {current_page}/{len(all_pages)}', color=discord.Color(value=0xfcba03))
     embed.set_footer(icon_url=ctx.author.display_avatar,
-                        text="Note: Nerds and Moderators were excluded from these results.")
+                     text="Note: Nerds and Moderators were excluded from these results.")
     embed.description = ""
 
     for i, data in enumerate(entries):
@@ -59,29 +60,20 @@ def format_leaderboard_page(ctx, entries, current_page, all_pages):
             name=f"Rank {i+1}", value=f"<@{member.id}> ({member})\n{user.karma} karma", inline=False)
     return embed
 
+
 class Karma(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.user_cache = {}
 
-    karma = discord.SlashCommandGroup("karma", "Interact with karma", guild_ids=[
-                                      cfg.guild_id], permissions=slash_perms.nerds_and_up())
+    karma = app_commands.Group(name="karma", description="Interact with karma", guild_ids=[cfg.guild_id])
 
-    @karma.command()
     @nerds_and_up()
-    async def get(self, ctx: ChromeyContext, member: discord.Option(discord.Member, description="Member to get karma of")) -> None:
-        """Get a user's karma 
-
-        Example usage
-        ---------------
-        !karma get @member
-        !karma get 2342492304928
-
-        Parameters
-        ----------
-        member : typing.Union[discord.Member, int]
-            "Member whose karma to get"
-        """
+    @karma.command(description="Get a user's karma")
+    @app_commands.describe(member="Member to get karma of")
+    @transform_context
+    async def get(self, ctx: ChromeyContext, member: discord.Member) -> None:
+        """Get a user's karma"""
 
         if isinstance(member, int):
             try:
@@ -104,21 +96,12 @@ class Karma(commands.Cog):
         await ctx.respond(embed=embed)
 
     @mod_and_up()
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="Whitelist a guild from invite filter", permissions=slash_perms.mod_and_up())
+    @app_commands.command(description="Force set a user's karma")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(member="Member whose karma to set", val="Karma value to set")
+    @transform_context
     async def karmaset(self, ctx: ChromeyContext, member: discord.Member, val: int):
-        """Force set a user's karma (mod only)
-
-        Example usage
-        --------------
-        !karma set @user 100
-
-        Parameters
-        ----------
-        member : discord.Member
-            "Member whose karma to set"
-        val : int
-            "Karma value"
-        """
+        """Force set a user's karma (mod only)"""
 
         m = user_service.get_user(member.id)
         m.karma = val
@@ -133,24 +116,11 @@ class Karma(commands.Cog):
         await ctx.respond(member.mention, embed=embed)
 
     @nerds_and_up()
-    @karma.command()
-    async def give(self, ctx: ChromeyContext, member: discord.Member, val: int, *, reason: str = "No reason."):
-        """ Give up to 3 karma to a user. Optionally, you can include a reason as an argument.
-
-        Example usage
-        --------------
-        !karma give @member 3 reason blah blah blah
-
-
-        Parameters
-        ----------
-        member : discord.Member
-            "User to give karma to "
-        val : int
-            "Amount of karma"
-        reason : str, optional
-            "Reason, by default 'No reason.'"
-        """
+    @karma.command(description="Give up to 3 karma to a user")
+    @app_commands.describe(member="User to give karma to", val="Amount of karma (1-3)", reason="Reason for giving karma")
+    @transform_context
+    async def give(self, ctx: ChromeyContext, member: discord.Member, val: int, reason: str = "No reason."):
+        """Give up to 3 karma to a user. Optionally, you can include a reason as an argument."""
 
         if val < 1 or val > 3:
             raise commands.BadArgument(
@@ -197,24 +167,11 @@ class Karma(commands.Cog):
         await ctx.respond(member.mention, embed=embed)
 
     @nerds_and_up()
-    @karma.command()
-    async def take(self, ctx: ChromeyContext, member: discord.Member, val: int, *, reason: str = "No reason."):
-        """ Take up to 3 karma from a user. Optionally, you can include a reason as an argument.
-
-        Example usage
-        --------------
-        !karma take @member 3 reason blah blah blah
-
-
-        Parameters
-        ----------
-        member : discord.Member
-            "User take karma from "
-        val : int
-            "Amount of karma"
-        reason : str, optional
-            "Reason, by default 'No reason."
-        """
+    @karma.command(description="Take up to 3 karma from a user")
+    @app_commands.describe(member="User to take karma from", val="Amount of karma (1-3)", reason="Reason for taking karma")
+    @transform_context
+    async def take(self, ctx: ChromeyContext, member: discord.Member, val: int, reason: str = "No reason."):
+        """Take up to 3 karma from a user. Optionally, you can include a reason as an argument."""
 
         if val < 1 or val > 3:
             raise commands.BadArgument(
@@ -263,43 +220,27 @@ class Karma(commands.Cog):
         await ctx.respond(member.mention, embed=embed)
 
     @nerds_and_up()
-    @karma.command()
+    @karma.command(description="View karma history for a user")
+    @app_commands.describe(member="Member whose karma history to get")
+    @transform_context
     async def history(self, ctx: ChromeyContext, member: discord.Member):
-        """History of a specific user's karma
-
-        Example usage
-        --------------
-        !karma history @member
-
-        Parameters
-        ----------
-        member : discord.Member
-            "Member whose karma history to get"
-        """
+        """History of a specific user's karma"""
 
         data = sorted(user_service.get_user(member.id).karma_received_history, key=lambda d: d['date'], reverse=True)
 
         if not data:
             raise commands.BadArgument("This user had no history.")
-        
+
         ctx.invokee = member
         menu = Menu(ctx, data, per_page=10, page_formatter=format_history_page, whisper=False)
         await menu.start()
 
     @nerds_and_up()
-    @karma.command()
-    async def modhistory(self, ctx: ChromeyContext, mod: discord.Option(discord.Member, description="Mod to see action history of")):
-        """History of a karma given by a user
-
-        Example usage
-        --------------
-        `!karma modhistory @member`
-
-        Parameters
-        ----------
-        member : discord.Member
-            Member whose karma history to get
-        """
+    @karma.command(description="View karma actions performed by a mod")
+    @app_commands.describe(mod="Mod to see action history of")
+    @transform_context
+    async def modhistory(self, ctx: ChromeyContext, mod: discord.Member):
+        """History of karma given by a user"""
 
         data = sorted(user_service.get_user(mod.id).karma_given_history, key=lambda d: d['date'], reverse=True)
 
@@ -310,10 +251,11 @@ class Karma(commands.Cog):
         menu = Menu(ctx, data, per_page=10, page_formatter=format_modhistory_page, whisper=False)
         await menu.start()
 
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="View karma leaderboard")
+    @app_commands.command(description="View karma leaderboard")
+    @app_commands.guilds(cfg.guild_id)
+    @transform_context
     async def leaderboard(self, ctx: ChromeyContext):
-        """Get karma leaderboard for the server
-        """
+        """Get karma leaderboard for the server"""
 
         data = user_service.leaderboard()
 
@@ -333,30 +275,6 @@ class Karma(commands.Cog):
         menu = Menu(ctx, data_final, per_page=10, page_formatter=format_leaderboard_page, whisper=False)
         await menu.start()
 
-    @karma.error
-    @get.error
-    @karmaset.error
-    @give.error
-    @take.error
-    @leaderboard.error
-    @history.error
-    @modhistory.error
-    async def info_error(self, ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
-        
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
 
-def setup(bot):
-    bot.add_cog(Karma(bot))
+async def setup(bot):
+    await bot.add_cog(Karma(bot))

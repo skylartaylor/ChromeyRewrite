@@ -1,40 +1,22 @@
 import discord
-from discord.commands import (Option, message_command, slash_command, user_command)
+from discord import app_commands
 from discord.ext import commands
 from discord.utils import format_dt
 
-import traceback
 from datetime import datetime
 from math import floor
 from typing import Union
+
 from data.services.user_service import user_service
-from utils.config import cfg
-from utils.context import ChromeyContext
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, whisper
+from utils.framework.permissions import gatekeeper
 from utils.menu import Menu
-from utils.logger import logger
-from utils.permissions.checks import PermissionsFailure, whisper
-from utils.permissions.converters import user_resolver
-from utils.permissions.permissions import permissions
+from utils.framework.transformers import user_resolver
 
 
 def format_cases_page(ctx, entries, current_page, all_pages):
-    """Formats the page for the cases embed.
-
-    Parameters
-    ----------
-    entry : dict
-        "The dictionary for the entry"
-    all_pages : list
-        "All entries that we will eventually iterate through"
-    current_page : number
-        "The number of the page that we are currently on"
-
-    Returns
-    -------
-    discord.Embed
-        "The embed that we will send"
-
-    """
+    """Formats the page for the cases embed."""
     page_count = 0
 
     user = ctx.case_user
@@ -95,40 +77,23 @@ def determine_emoji(type):
     }
     return emoji_dict[type]
 
+
 class UserInfo(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.start_time = datetime.now()
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Get info of another user or yourself.")
-    async def userinfo(self, ctx: ChromeyContext, user: Option(discord.Member, description="User to get info of", required=False)) -> None:
-        """Gets info of another user or yourself.
-
-        Example usage
-        -------------
-        /userinfo user:<user>
-
-        Parameters
-        ----------
-        user : discord.Member, optional
-            "Member to get info of"
-
-        """
+    @app_commands.command(description="Get info of another user or yourself.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(user="User to get info of")
+    @whisper
+    @transform_context
+    async def userinfo(self, ctx: ChromeyContext, user: discord.Member = None) -> None:
+        """Gets info of another user or yourself."""
         await self.handle_userinfo(ctx, user)
-
-    @whisper()
-    @user_command(guild_ids=[cfg.guild_id], name="Userinfo")
-    async def userinfo_rc(self, ctx: ChromeyContext, user: discord.Member) -> None:
-        await self.handle_userinfo(ctx, user)
-
-    @whisper()
-    @message_command(guild_ids=[cfg.guild_id], name="Userinfo")
-    async def userinfo_msg(self, ctx: ChromeyContext, message: discord.Message) -> None:
-        await self.handle_userinfo(ctx, message.author)
 
     async def handle_userinfo(self, ctx: ChromeyContext, user: Union[int, discord.Member]):
-        is_mod = permissions.has(ctx.guild, ctx.author, 2)
+        is_mod = gatekeeper.has(ctx.guild, ctx.author, 2)
         if user is None:
             user = ctx.author
         elif isinstance(user, str) or isinstance(user, int):
@@ -170,31 +135,22 @@ class UserInfo(commands.Cog):
                         value=f"{format_dt(user.created_at, style='F')} ({format_dt(user.created_at, style='R')})", inline=True)
         await ctx.respond(embed=embed, ephemeral=ctx.whisper)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Show your or another user's cases")
-    async def cases(self, ctx: ChromeyContext, user: Option(discord.Member, description="Member to show cases of", required=False)):
-        """Show list of cases of a user (mod only)
-
-        Example usage
-        --------------
-        /cases user:<@user/ID>
-
-        Parameters
-        ----------
-        user : discord.Member, optional
-            "User we want to get cases of, doesn't have to be in guild"
-
-        """
+    @app_commands.command(description="Show your or another user's cases")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(user="Member to show cases of")
+    @whisper
+    @transform_context
+    async def cases(self, ctx: ChromeyContext, user: discord.Member = None):
+        """Show list of cases of a user (mod only)"""
 
         # if an invokee is not provided in command, call command on the invoker
-        # (get invoker's cases)
         if user is None:
             user = ctx.author
         elif isinstance(user, str) or isinstance(user, int):
             user = await user_resolver(ctx, user)
 
         # users can only invoke on themselves if they aren't mods
-        if not permissions.has(ctx.guild, ctx.author, 2) and user.id != ctx.author.id:
+        if not gatekeeper.has(ctx.guild, ctx.author, 2) and user.id != ctx.author.id:
             raise PermissionsFailure(
                 f"You don't have permissions to check others' cases.")
 
@@ -214,27 +170,6 @@ class UserInfo(commands.Cog):
                     page_formatter=format_cases_page, whisper=ctx.whisper)
         await menu.start()
 
-    @cases.error
-    @userinfo_rc.error
-    @userinfo_msg.error
-    @userinfo.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
-
-
-def setup(bot):
-    bot.add_cog(UserInfo(bot))
+async def setup(bot):
+    await bot.add_cog(UserInfo(bot))

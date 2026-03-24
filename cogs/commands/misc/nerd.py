@@ -1,37 +1,27 @@
 import asyncio
 import datetime
 
-import traceback
-
 import discord
+from discord import app_commands
 from discord.ext import commands
-from data.services.guild_service import guild_service
-from utils.logger import logger
 
-from utils.context import ChromeyContext, PromptData
-from utils.permissions.slash_perms import slash_perms
-from utils.permissions.checks import PermissionsFailure, always_whisper, nerds_and_up
-from utils.config import cfg
+from data.services.guild_service import guild_service
+from utils import cfg, ChromeyContext, transform_context
+from utils.context import PromptData
+from utils.framework import PermissionsFailure, always_whisper, nerds_and_up
+
 
 class Nerd(commands.Cog):
     def __init__(self, bot):
-        self.bot = bot        
+        self.bot = bot
 
     @nerds_and_up()
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="Post an embed", permissions=slash_perms.nerds_and_up())
-    async def postembed(self, ctx: ChromeyContext, *, title: str):
-        """Post an embed in the current channel (Geniuses only)
-
-        Example usage
-        ------------
-        /postembed This is a title (you will be prompted for a description)
-
-        Parameters
-        ----------
-        title : str
-            "Title for the embed"
-        
-        """
+    @app_commands.command(description="Post an embed")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(title="Title for the embed")
+    @transform_context
+    async def postembed(self, ctx: ChromeyContext, title: str):
+        """Post an embed in the current channel (Geniuses only)"""
 
         # get #common-issues channel
         channel = ctx.channel
@@ -67,29 +57,20 @@ class Nerd(commands.Cog):
         return embed, f
 
     @nerds_and_up()
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="Put user on timeout to read rules", permissions=slash_perms.nerds_and_up())
+    @app_commands.command(description="Put user on timeout to read rules")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(member="User to time out")
+    @transform_context
     async def rules(self, ctx: ChromeyContext, member: discord.Member):
-        """Put user on timeout to read rules (nerds and up)
-        
-        Example usage
-        --------------
-        !rules @SlimShadyIAm#9999
-
-        Parameters
-        ----------
-        member : discord.Member
-            "user to time out"
-        """
+        """Put user on timeout to read rules (nerds and up)"""
 
         if member.id == ctx.author.id:
-            await ctx.message.add_reaction("🤔")
             raise commands.BadArgument("You can't call that on yourself.")
         if member.id == self.bot.user.id:
-            await ctx.message.add_reaction("🤔")
             raise commands.BadArgument("You can't call that on me :(")
 
-        role = ctx.guild.get_role(guild_service.get_guild().role_rules)
-        
+        role = ctx.guild.get_role(cfg.roles.rules)
+
         if (role is None):
             raise commands.BadArgument('rules role not found!')
 
@@ -97,81 +78,85 @@ class Nerd(commands.Cog):
             ctx.tasks.schedule_unrules(member.id, datetime.datetime.now() + datetime.timedelta(minutes=15))
         except Exception:
             raise commands.BadArgument("This user is probably already on timeout.")
-        
-        embed = discord.Embed(title="You have been put in timeout.", color=discord.Color(value=0xebde34), description=f'{ctx.author.name} thinks you need to review the rules. You\'ve been placed on timeout for 15 minutes. During this time, you won\'t be able to interact with the server').set_footer(text=f'Requested by {ctx.author.name}#{ctx.author.discriminator}', icon_url=ctx.author.display_avatar)
+
+        embed = discord.Embed(title="You have been put in timeout.", color=discord.Color(value=0xebde34), description=f'{ctx.author.name} thinks you need to review the rules. You\'ve been placed on timeout for 15 minutes. During this time, you won\'t be able to interact with the server').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar)
         try:
             await member.send(embed=embed)
         except discord.Forbidden:
-            channel = ctx.guild.get_channel(guild_service.get_guild().channel_offtopic)
+            channel = ctx.guild.get_channel(cfg.channels.offtopic)
             await channel.send(f'{member.mention} I tried to DM this to you, but your DMs are closed! You\'ll be timed out in 10 seconds.', embed=embed)
             await ctx.defer()
             await asyncio.sleep(10)
-        
+
         await member.add_roles(role)
-        
-        await ctx.respond(embed=discord.Embed(title="Done!", color=discord.Color(value=0x37b83b), description=f'Gave {member.mention} the rules role. We\'ll let them know and remove it in 15 minutes.').set_footer(text=f'Requested by {ctx.author.name}#{ctx.author.discriminator}', icon_url=ctx.author.display_avatar))
+
+        await ctx.respond(embed=discord.Embed(title="Done!", color=discord.Color(value=0x37b83b), description=f'Gave {member.mention} the rules role. We\'ll let them know and remove it in 15 minutes.').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar))
 
     @nerds_and_up()
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="Put user on timeout", permissions=slash_perms.nerds_and_up())
-    async def timeout(self, ctx: ChromeyContext, member: discord.Member):
-        """Put user on timeout (nerds and up)
-        
-        Example usage
-        --------------
-        !timeout @SlimShadyIAm#9999
+    @app_commands.command(description="Put user on timeout")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(member="User to time out", use_native_timeout="Use Discord's native timeout instead of the timeout role")
+    @transform_context
+    async def timeout(self, ctx: ChromeyContext, member: discord.Member, use_native_timeout: bool = False):
+        """Put user on timeout (nerds and up)"""
 
-        Parameters
-        ----------
-        member : discord.Member
-            "user to time out"
-        """
-        
         if member.id == ctx.author.id:
-            await ctx.message.add_reaction("🤔")
             raise commands.BadArgument("You can't call that on yourself.")
         if member.id == self.bot.user.id:
-            await ctx.message.add_reaction("🤔")
             raise commands.BadArgument("You can't call that on me :(")
 
-        role = ctx.guild.get_role(guild_service.get_guild().role_timeout)
-        
-        if (role is None):
-            raise commands.BadArgument('timeout role not found!')
+        if use_native_timeout:
+            # Use Discord's native timeout API
+            try:
+                ctx.tasks.schedule_untimeout(member.id, datetime.datetime.now() + datetime.timedelta(minutes=15))
+            except Exception as e:
+                print(e)
+                raise commands.BadArgument("This user is probably already on timeout.")
 
-        try:
-            ctx.tasks.schedule_untimeout(member.id, datetime.datetime.now() + datetime.timedelta(minutes=15))
-        except Exception as e:
-            print(e)
-            raise commands.BadArgument("This user is probably already on timeout.")
-        
-        embed = discord.Embed(title="You have been put in timeout.", color=discord.Color(value=0xebde34), description=f'{ctx.author.name} gave you the timeout role. We\'ll remove it in 15 minutes. Please read the message in the timeout channel and review the rules.').set_footer(text=f'Requested by {ctx.author.name}#{ctx.author.discriminator}', icon_url=ctx.author.display_avatar)
-        try:
-            await member.send(embed=embed)
-        except discord.Forbidden:
-            channel = ctx.guild.get_channel(guild_service.get_guild().channel_offtopic)
-            await channel.send(f'{member.mention} I tried to DM this to you, but your DMs are closed! You\'ll be timed out in 10 seconds.', embed=embed)
-            await ctx.defer()
-            await asyncio.sleep(10)
-        
-        await member.add_roles(role)
-        
-        await ctx.respond(embed=discord.Embed(title="Done!", color=discord.Color(value=0x37b83b), description=f'Gave {member.mention} the timeout role. We\'ll let them know and remove it in 15 minutes.').set_footer(text=f'Requested by {ctx.author.name}#{ctx.author.discriminator}', icon_url=ctx.author.display_avatar))
+            await member.edit(timed_out_until=discord.utils.utcnow() + datetime.timedelta(minutes=15))
 
-    @always_whisper()
+            embed = discord.Embed(title="You have been put in timeout.", color=discord.Color(value=0xebde34), description=f'{ctx.author.name} gave you a timeout. We\'ll remove it in 15 minutes. Please read the rules and review them.').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar)
+            try:
+                await member.send(embed=embed)
+            except discord.Forbidden:
+                channel = ctx.guild.get_channel(cfg.channels.offtopic)
+                await channel.send(f'{member.mention} I tried to DM this to you, but your DMs are closed!', embed=embed)
+
+            await ctx.respond(embed=discord.Embed(title="Done!", color=discord.Color(value=0x37b83b), description=f'Timed out {member.mention} using Discord native timeout. We\'ll let them know and remove it in 15 minutes.').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar))
+        else:
+            # Use role-based timeout
+            role = ctx.guild.get_role(cfg.roles.timeout)
+
+            if (role is None):
+                raise commands.BadArgument('timeout role not found!')
+
+            try:
+                ctx.tasks.schedule_untimeout_role(member.id, datetime.datetime.now() + datetime.timedelta(minutes=15))
+            except Exception as e:
+                print(e)
+                raise commands.BadArgument("This user is probably already on timeout.")
+
+            embed = discord.Embed(title="You have been put in timeout.", color=discord.Color(value=0xebde34), description=f'{ctx.author.name} gave you the timeout role. We\'ll remove it in 15 minutes. Please read the message in the timeout channel and review the rules.').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar)
+            try:
+                await member.send(embed=embed)
+            except discord.Forbidden:
+                channel = ctx.guild.get_channel(cfg.channels.offtopic)
+                await channel.send(f'{member.mention} I tried to DM this to you, but your DMs are closed! You\'ll be timed out in 10 seconds.', embed=embed)
+                await ctx.defer()
+                await asyncio.sleep(10)
+
+            await member.add_roles(role)
+
+            await ctx.respond(embed=discord.Embed(title="Done!", color=discord.Color(value=0x37b83b), description=f'Gave {member.mention} the timeout role. We\'ll let them know and remove it in 15 minutes.').set_footer(text=f'Requested by {ctx.author}', icon_url=ctx.author.display_avatar))
+
     @nerds_and_up()
-    @discord.slash_command(guild_ids=[cfg.guild_id], description="Create a poll", permissions=slash_perms.nerds_and_up())
-    async def poll(self, ctx: ChromeyContext, *, content: str):
-        """Create a poll (Nerds and up)
-        
-        Example usage
-        --------------
-        !poll are u good?
-
-        Parameters
-        ----------
-        content : str
-            "Description"
-        """
+    @app_commands.command(description="Create a poll")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(content="Description for the poll")
+    @always_whisper
+    @transform_context
+    async def poll(self, ctx: ChromeyContext, content: str):
+        """Create a poll (Nerds and up)"""
 
         embed = discord.Embed(title="New poll!", description=content, color=discord.Color.blurple())
         msg = await ctx.channel.send(embed=embed)
@@ -180,26 +165,6 @@ class Nerd(commands.Cog):
 
         await ctx.send_success("Done!")
 
-    @rules.error
-    @poll.error
-    @timeout.error
-    @postembed.error
-    async def info_error(self, ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
-        
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
 
-def setup(bot):
-    bot.add_cog(Nerd(bot))
+async def setup(bot):
+    await bot.add_cog(Nerd(bot))

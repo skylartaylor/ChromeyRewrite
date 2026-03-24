@@ -1,35 +1,34 @@
 import datetime
-import traceback
 
 import discord
 import pytz
-from data.model.case import Case
-from data.services.guild_service import guild_service
-from data.services.user_service import user_service
-from discord.commands import Option, slash_command
-from discord.errors import ApplicationCommandInvokeError
+from discord import app_commands
 from discord.ext import commands
 from discord.utils import format_dt
-from utils.config import cfg
-from utils.context import ChromeyContext
-from utils.logger import logger
-from utils.permissions.checks import (PermissionsFailure, admin_and_up,
-                                      guild_owner_and_up, mod_and_up, whisper)
-from utils.permissions.slash_perms import slash_perms
+
+from data.services.guild_service import guild_service
+from data.services.user_service import user_service
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, admin_and_up, mod_and_up
 
 
 class ModUtils(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-
+    @app_commands.command(description="Get information about a user (join/creation date, xp, etc.)")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(user="User to get info of")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Get information about a user (join/creation date, xp, etc.)", permissions=slash_perms.mod_and_up())
+    @transform_context
     async def rundown(self, ctx: ChromeyContext, user: discord.Member):
-        await ctx.respond(embed = await self.prepare_rundown_embed(ctx, user))
+        await ctx.respond_or_edit(embed=await self.prepare_rundown_embed(ctx, user))
 
+    @app_commands.command(description="Transfer all data in the database between users")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(oldmember="Member to transfer from", newmember="Member to transfer to")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Transfer all data in the database between users", permissions=slash_perms.admin_and_up())
+    @transform_context
     async def transferprofile(self, ctx: ChromeyContext, oldmember: discord.Member, newmember: discord.Member):
         if isinstance(oldmember, int):
             try:
@@ -52,24 +51,27 @@ class ModUtils(commands.Cog):
         embed.color = discord.Color.blurple()
         embed.add_field(name="Cases", value=f"We tranferred {case_count} cases")
 
-        await ctx.respond(embed=embed)
+        await ctx.respond_or_edit(embed=embed)
 
         try:
             await newmember.send(f"{ctx.author} has transferred your profile from {oldmember}", embed=embed)
         except Exception:
             pass
 
+    @app_commands.command(description="Sayyyy")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(message="Message to send", channel="Where to post the message")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Sayyyy", permissions=slash_perms.mod_and_up())
-    async def say(self, ctx: ChromeyContext, message: str, channel: Option(discord.TextChannel, required=False, description="Where to post the message") = None):
+    @transform_context
+    async def say(self, ctx: ChromeyContext, message: str, channel: discord.TextChannel = None):
         if channel is None:
             channel = ctx.channel
 
         await channel.send(message)
         ctx.whisper = True
         await ctx.send_success("Done!")
-        logging_channel = ctx.guild.get_channel(guild_service.get_guild().channel_private)
-        embed = discord.Embed(color=discord.Color.gold(), title="Someone abused me :(", description=f"In {ctx.channel.mention} {ctx.author.mention} said:\n\n{message}" )
+        logging_channel = ctx.guild.get_channel(cfg.channels.private_logs)
+        embed = discord.Embed(color=discord.Color.gold(), title="Someone abused me :(", description=f"In {ctx.channel.mention} {ctx.author.mention} said:\n\n{message}")
         await logging_channel.send(embed=embed)
 
     async def prepare_rundown_embed(self, ctx: ChromeyContext, user):
@@ -93,7 +95,7 @@ class ModUtils(commands.Cog):
         embed.set_thumbnail(url=user.display_avatar)
 
         embed.add_field(name="Member", value=f"{user} ({user.mention}, {user.id})")
-        embed.add_field(name="Join date", 
+        embed.add_field(name="Join date",
                         value=f"{format_dt(user.joined_at, style='F')} ({format_dt(user.joined_at, style='R')})")
         embed.add_field(name="Account creation date",
                         value=f"{format_dt(user.created_at, style='F')} ({format_dt(user.created_at, style='R')})")
@@ -110,15 +112,17 @@ class ModUtils(commands.Cog):
 
         return embed
 
+    @app_commands.command(description="Give a user the birthday role!")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(user="User to give birthday role to")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Give a user the birthday role!", permissions=slash_perms.mod_and_up())
+    @transform_context
     async def birthday(self, ctx: ChromeyContext, user: discord.Member):
         if user.id == self.bot.user.id:
-            await ctx.message.add_reaction("🤔")
             raise commands.BadArgument("You can't call that on me :(")
 
         eastern = pytz.timezone('US/Eastern')
-        birthday_role = ctx.guild.get_role(guild_service.get_guild().role_birthday)
+        birthday_role = ctx.guild.get_role(cfg.roles.birthday)
         if birthday_role is None:
             return
         if birthday_role in user.roles:
@@ -135,27 +139,6 @@ class ModUtils(commands.Cog):
         await ctx.send_success(f"{user.mention}'s birthday was set.")
         await user.send(f"According to my calculations, today is your birthday! We've given you the {birthday_role} role for 24 hours.")
 
-    @say.error
-    @rundown.error
-    @transferprofile.error
-    @birthday.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, ApplicationCommandInvokeError):
-            error = error.original
-        
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
 
-
-def setup(bot):
-    bot.add_cog(ModUtils(bot))
+async def setup(bot):
+    await bot.add_cog(ModUtils(bot))

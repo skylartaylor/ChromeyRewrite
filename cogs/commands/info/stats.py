@@ -1,20 +1,17 @@
 import discord
+from discord import app_commands
 from discord.ext import commands
 from discord.utils import format_dt
-from discord.commands import Option, slash_command
 
 import os
 import platform
-import traceback
 import psutil
 from datetime import datetime
 from math import floor
+
 from data.services.user_service import user_service
-from utils.config import cfg
-from utils.logger import logger
-from utils.context import ChromeyContext
-from utils.permissions.checks import PermissionsFailure, mod_and_up, whisper
-from utils.permissions.slash_perms import slash_perms
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, mod_and_up, whisper
 
 
 class Stats(commands.Cog):
@@ -22,16 +19,12 @@ class Stats(commands.Cog):
         self.bot = bot
         self.start_time = datetime.now()
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Test server latency by measuring how long it takes to edit a message")
+    @app_commands.command(description="Test server latency by measuring how long it takes to edit a message")
+    @app_commands.guilds(cfg.guild_id)
+    @whisper
+    @transform_context
     async def ping(self, ctx: ChromeyContext) -> None:
-        """Tests server latency by measuring how long it takes to edit a message.
-
-        Example usage
-        -------------
-        /ping
-
-        """
+        """Tests server latency by measuring how long it takes to edit a message."""
         embed = discord.Embed(
             title="Pong!", color=discord.Color.blurple())
         embed.set_thumbnail(url=self.bot.user.display_avatar)
@@ -48,37 +41,25 @@ class Stats(commands.Cog):
                         value=f"`{floor(self.bot.latency*1000)}ms`")
         await ctx.edit(embed=embed)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Get number of users of a role")
-    async def roleinfo(self, ctx: ChromeyContext, role: Option(discord.Role, description="Role to view info of")) -> None:
-        """Displays information about a specific role.
-
-        Example usage
-        -------------
-        /roleinfo role:<role>
-
-        Parameters
-        ----------
-        role : role
-            "role to get information about"
-
-        """
+    @app_commands.command(description="Get number of users of a role")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(role="Role to view info of")
+    @whisper
+    @transform_context
+    async def roleinfo(self, ctx: ChromeyContext, role: discord.Role) -> None:
+        """Displays information about a specific role."""
         embed = discord.Embed(title="Role Statistics")
         embed.description = f"{len(role.members)} members have role {role.mention}"
         embed.color = role.color
 
         await ctx.respond(embed=embed, ephemeral=ctx.whisper)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Statistics about the bot")
+    @app_commands.command(description="Statistics about the bot")
+    @app_commands.guilds(cfg.guild_id)
+    @whisper
+    @transform_context
     async def stats(self, ctx: ChromeyContext) -> None:
-        """Displays statistics about the bot.
-
-        Example usage
-        -------------
-        /stats
-
-        """
+        """Displays statistics about the bot."""
         process = psutil.Process(os.getpid())
 
         embed = discord.Embed(
@@ -93,16 +74,12 @@ class Stats(commands.Cog):
 
         await ctx.respond(embed=embed, ephemeral=ctx.whisper)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Displays info about the server")
+    @app_commands.command(description="Displays info about the server")
+    @app_commands.guilds(cfg.guild_id)
+    @whisper
+    @transform_context
     async def serverinfo(self, ctx: ChromeyContext):
-        """Displays info about the server.
-
-        Example usage
-        -------------
-        /serverinfo
-
-        """
+        """Displays info about the server."""
         guild: discord.Guild = ctx.guild
         embed = discord.Embed(title="Server Information",
                               color=discord.Color.blurple())
@@ -122,11 +99,12 @@ class Stats(commands.Cog):
 
         await ctx.respond_or_edit(embed=embed, ephemeral=ctx.whisper)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Present statistics on who has been banned for raids.")
+    @app_commands.command(description="Present statistics on who has been banned for raids.")
+    @app_commands.guilds(cfg.guild_id)
+    @whisper
+    @transform_context
     async def raidstats(self, ctx: ChromeyContext) -> None:
-        """Present statistics on who has been banned for raids.
-        """
+        """Present statistics on who has been banned for raids."""
 
         embed = discord.Embed(title="Raid Statistics",
                               color=discord.Color.blurple())
@@ -142,11 +120,13 @@ class Stats(commands.Cog):
         await ctx.respond_or_edit(embed=embed, ephemeral=ctx.whisper)
 
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Present statistics on cases by each mod.", permissions=slash_perms.mod_and_up())
-    async def casestats(self, ctx: ChromeyContext, mod: Option(discord.Member, required=False) = None) -> None:
-        """Present statistics on cases by each mod.
-        """
-        
+    @app_commands.command(description="Present statistics on cases by each mod.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(mod="Moderator to view case stats for")
+    @transform_context
+    async def casestats(self, ctx: ChromeyContext, mod: discord.Member = None) -> None:
+        """Present statistics on cases by each mod."""
+
         if mod is None:
             mod = ctx.author
 
@@ -166,29 +146,6 @@ class Stats(commands.Cog):
 
         await ctx.respond_or_edit(embed=embed)
 
-    @casestats.error
-    @raidstats.error
-    @ping.error
-    @roleinfo.error
-    @stats.error
-    @serverinfo.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
-
-
-def setup(bot):
-    bot.add_cog(Stats(bot))
+async def setup(bot):
+    await bot.add_cog(Stats(bot))

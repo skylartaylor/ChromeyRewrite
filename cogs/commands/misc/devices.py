@@ -1,18 +1,11 @@
-import json
-import traceback
-
 import discord
-from discord import Color, Embed
-from discord.commands import slash_command
-from discord.commands import Option
+from discord import Color, Embed, app_commands
 from discord.ext import commands
-from utils.autocompleters import (board_autocompleter, device_autocompleter,
-                                  get_skylar_api)
-from utils.config import cfg
-from utils.context import ChromeyContext
-from utils.logger import logger
+
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework.autocompleters import board_autocompleter, device_autocompleter, get_skylar_api
+from utils.framework import PermissionsFailure
 from utils.menu import Menu
-from utils.permissions.checks import PermissionsFailure
 
 
 async def format_devices_page(_, entries, current_page, all_pages):
@@ -29,20 +22,13 @@ class Devices(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @slash_command(guild_ids=[cfg.guild_id], description="Retreive the brand name for a given Chromebook board name")
-    async def board2device(self, ctx: ChromeyContext, board: Option(str, autocomplete=board_autocompleter)):
-        """(alias !b2d) Retreive the brand name for a given Chromebook board name
-
-        Example usage
-        --------------
-        !b2d edgar
-
-
-        Parameters
-        ----------
-        board : str
-            "Board name to convert"
-        """
+    @app_commands.command(description="Retreive the brand name for a given Chromebook board name")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(board="Board name to convert")
+    @app_commands.autocomplete(board=board_autocompleter)
+    @transform_context
+    async def board2device(self, ctx: ChromeyContext, board: str):
+        """Retreive the brand name for a given Chromebook board name"""
 
         # case insensitivity
         board = board.lower()
@@ -62,20 +48,13 @@ class Devices(commands.Cog):
 
         await ctx.respond(embed=Embed(title=f'{device_match["Codename"]} belongs to...', color=Color(value=0x37b83b), description=device_match["Brand names"]).set_footer(text=f"Powered by https://cros.tech/ (by Skylar), requested by {ctx.author.name}#{ctx.author.discriminator}", icon_url=ctx.author.display_avatar))
 
-    @slash_command(guild_ids=[cfg.guild_id], description="Retrieve the board name from a specified brand name as a search term")
-    async def device2board(self, ctx: ChromeyContext, *, search_term: Option(str, autocomplete=device_autocompleter)):
-        """(alias !d2b) Retrieve the board name from a specified brand name as a search term
-
-        Example usage
-        --------------
-        !d2b acer chromebook 11
-
-        Parameters
-        ----------
-        search_term : str
-            "Model name to search for"
-
-        """
+    @app_commands.command(description="Retrieve the board name from a specified brand name as a search term")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(search_term="Model name to search for")
+    @app_commands.autocomplete(search_term=device_autocompleter)
+    @transform_context
+    async def device2board(self, ctx: ChromeyContext, search_term: str):
+        """Retrieve the board name from a specified brand name as a search term"""
 
         if search_term == "":
             raise commands.BadArgument(
@@ -98,19 +77,13 @@ class Devices(commands.Cog):
         menu = Menu(ctx, search_results, per_page=8, page_formatter=format_devices_page, whisper=ctx.whisper)
         await menu.start()
 
-    @slash_command(guild_ids=[cfg.guild_id], description="Get ChromeOS version data for a specified Chromebook board name")
-    async def updates(self, ctx: ChromeyContext, *, board: Option(str, autocomplete=board_autocompleter)):
-        """(alias !updates) Get ChromeOS version data for a specified Chromebook board name
-
-        Example usage
-        --------------
-        !updates edgar
-
-        Parameters
-        ----------
-        board : str
-            "name of board to get updates for"
-        """
+    @app_commands.command(description="Get ChromeOS version data for a specified Chromebook board name")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(board="Name of board to get updates for")
+    @app_commands.autocomplete(board=board_autocompleter)
+    @transform_context
+    async def updates(self, ctx: ChromeyContext, board: str):
+        """Get ChromeOS version data for a specified Chromebook board name"""
 
         # ensure the board arg is only alphabetical chars
         if (not board.isalpha()):
@@ -126,7 +99,7 @@ class Devices(commands.Cog):
         # loop through response to find board
         devices = [d for d in data if d['Codename'] == board]
         if not devices:
-             raise commands.BadArgument("Couldn't find a result with that boardname!")
+            raise commands.BadArgument("Couldn't find a result with that boardname!")
 
         data_board = devices[0]
 
@@ -150,7 +123,7 @@ class Devices(commands.Cog):
                 name=f'Dev Channel', value=f'**Version**: {version[1]}\n**Platform**: {version[0]}')
         else:
             embed.add_field(name=f'Dev Channel',
-                            value=f'**Version**: {data["Dev"]}')
+                            value=f'**Version**: {data_board["Dev"]}')
 
         if (data_board["Canary"] is not None):
             version = data_board["Canary"].split("<br>")
@@ -162,26 +135,6 @@ class Devices(commands.Cog):
             text=f"Powered by https://cros.tech/ (by Skylar), requested by {ctx.author.name}#{ctx.author.discriminator}", icon_url=ctx.author.display_avatar)
         await ctx.respond(embed=embed)
 
-    @updates.error
-    @board2device.error
-    @device2board.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
-
-
-def setup(bot):
-    bot.add_cog(Devices(bot))
+async def setup(bot):
+    await bot.add_cog(Devices(bot))

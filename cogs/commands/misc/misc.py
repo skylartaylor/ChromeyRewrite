@@ -1,21 +1,18 @@
-import discord
-from discord.commands import Option, slash_command, message_command, user_command
-from discord.ext import commands
-
 import base64
 import datetime
 import io
 import json
-import traceback
-from discord.object import Object
+
+import discord
 import pytimeparse
+from discord import app_commands
+from discord.ext import commands
 from PIL import Image
+
 from data.services.guild_service import guild_service
-from utils.logger import logger
-from utils.config import cfg
-from utils.context import ChromeyContext
-from utils.permissions.checks import PermissionsFailure, always_whisper, whisper
-from utils.permissions.permissions import permissions
+from utils import cfg, ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, always_whisper, whisper
+from utils.framework.permissions import gatekeeper
 
 
 class PFPView(discord.ui.View):
@@ -79,23 +76,13 @@ class Misc(commands.Cog):
             raise Exception(
                 "Could not find emojis.json. Make sure to run scrape_emojis.py")
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Send yourself a reminder after a given time gap")
-    async def remindme(self, ctx: ChromeyContext, reminder: Option(str, description="What do you want to be reminded?"), duration: Option(str, description="When do we remind you? (i.e 1m, 1h, 1d)")):
-        """Sends you a reminder after a given time gap
-        
-        Example usage
-        -------------
-        /remindme 1h bake the cake
-        
-        Parameters
-        ----------
-        dur : str
-            "After when to send the reminder"
-        reminder : str
-            "What to remind you of"
-            
-        """
+    @app_commands.command(description="Send yourself a reminder after a given time gap")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(reminder="What do you want to be reminded?", duration="When do we remind you? (i.e 1m, 1h, 1d)")
+    @whisper
+    @transform_context
+    async def remindme(self, ctx: ChromeyContext, reminder: str, duration: str):
+        """Sends you a reminder after a given time gap"""
         now = datetime.datetime.now()
         delta = pytimeparse.parse(duration)
         if delta is None:
@@ -108,29 +95,19 @@ class Misc(commands.Cog):
         reminder = discord.utils.escape_markdown(reminder)
 
         ctx.tasks.schedule_reminder(ctx.author.id, reminder, time)
-        # natural_time = humanize.naturaldelta(
-        #     delta, minimum_unit='seconds')
         embed = discord.Embed(title="Reminder set", color=discord.Color.random(
         ), description=f"We'll remind you {discord.utils.format_dt(time, style='R')}")
         await ctx.respond(embed=embed, ephemeral=ctx.whisper, delete_after=5)
 
-    @slash_command(guild_ids=[cfg.guild_id], description="Post large version of a given emoji")
+    @app_commands.command(description="Post large version of a given emoji")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(emoji="Emoji to enlarge")
+    @transform_context
     async def jumbo(self, ctx: ChromeyContext, emoji: str):
-        """Posts large version of a given emoji
-        
-        Example usage
-        -------------
-        /jumbo <emote>
-        
-        Parameters
-        ----------
-        emoji : str
-            "Emoji to enlarge"
-        
-        """
+        """Posts large version of a given emoji"""
         # non-mod users will be ratelimited
-        bot_chan = guild_service.get_guild().channel_offtopic
-        if not permissions.has(ctx.guild, ctx.author, 2) and ctx.channel.id != bot_chan:
+        bot_chan = cfg.channels.offtopic
+        if not gatekeeper.has(ctx.guild, ctx.author, 2) and ctx.channel.id != bot_chan:
             bucket = self.spam_cooldown.get_bucket(ctx.interaction)
             if bucket.update_rate_limit():
                 raise commands.BadArgument("This command is on cooldown.")
@@ -141,7 +118,7 @@ class Misc(commands.Cog):
         except commands.PartialEmojiConversionFailure:
             em = emoji
         if isinstance(em, str):
-            async with ctx.typing():
+            async with ctx.channel.typing():
                 emoji_url_file = self.emojis.get(em)
                 if emoji_url_file is None:
                     raise commands.BadArgument(
@@ -156,42 +133,25 @@ class Misc(commands.Cog):
         else:
             await ctx.respond(em.url)
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Get avatar of another user or yourself.")
-    async def avatar(self, ctx: ChromeyContext, member: Option(discord.Member, description="User to get avatar of", required=False)) -> None:
-        """Posts large version of a given emoji
-        
-        Example usage
-        -------------
-        /avatar member:<member>
-        
-        Parameters
-        ----------
-        member : discord.Member, optional
-            "Member to get avatar of"
-        
-        """
+    @app_commands.command(description="Get avatar of another user or yourself.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(member="User to get avatar of")
+    @whisper
+    @transform_context
+    async def avatar(self, ctx: ChromeyContext, member: discord.Member = None) -> None:
+        """Get avatar of another user or yourself."""
         if member is None:
             member = ctx.author
 
         await self.handle_avatar(ctx, member)
-    
-    @whisper()
-    @user_command(guild_ids=[cfg.guild_id], name="View avatar")
-    async def avatar_rc(self, ctx: ChromeyContext, member: discord.Member):
-        await self.handle_avatar(ctx, member)
-    
-    @whisper()
-    @message_command(guild_ids=[cfg.guild_id], name="View avatar")
-    async def avatar_msg(self, ctx: ChromeyContext, message: discord.Message):
-        await self.handle_avatar(ctx, message.author)
-    
+
     async def handle_avatar(self, ctx, member: discord.Member):
         embed = discord.Embed(title=f"{member}'s avatar")
         animated = ["gif", "png", "jpeg", "webp"]
         not_animated = ["png", "jpeg", "webp"]
 
         avatar = member.avatar or member.default_avatar
+
         def fmt(format_):
             return f"[{format_}]({avatar.replace(format=format_, size=4096)})"
 
@@ -209,44 +169,24 @@ class Misc(commands.Cog):
 
         view.message = await ctx.respond(embed=embed, ephemeral=ctx.whisper, view=view)
 
-    @always_whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Tag helpers, usable in #support once every 24 hours per user")
+    @app_commands.command(description="Tag helpers, usable in #support once every 24 hours per user")
+    @app_commands.guilds(cfg.guild_id)
+    @always_whisper
+    @transform_context
     async def helpers(self, ctx: ChromeyContext):
         """Tag helpers, usable in #support once every 24 hours per user"""
-        db_guild = guild_service.get_guild()
-        if ctx.channel.id != db_guild.channel_support:
-            raise commands.BadArgument(f'This command is only usable in <#{db_guild.channel_support}>!')
+        if ctx.channel.id != cfg.channels.support:
+            raise commands.BadArgument(f'This command is only usable in <#{cfg.channels.support}>!')
 
         bucket = self.helpers_cooldown.get_bucket(ctx)
         current = datetime.datetime.now().replace(tzinfo=datetime.timezone.utc).timestamp()
         if bucket.update_rate_limit(current):
             raise commands.BadArgument("This command is on cooldown.")
 
-        helper_role = ctx.guild.get_role(db_guild.role_helpers)
+        helper_role = ctx.guild.get_role(cfg.roles.helpers)
         await ctx.channel.send(f'{ctx.author.mention} pinged {helper_role.mention}', allowed_mentions=discord.AllowedMentions(roles=True))
         await ctx.send_success("Done!")
 
-    @helpers.error
-    @remindme.error
-    @jumbo.error
-    @avatar.error
-    async def info_error(self, ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
-
-
-def setup(bot):
-    bot.add_cog(Misc(bot))
+async def setup(bot):
+    await bot.add_cog(Misc(bot))

@@ -1,23 +1,19 @@
 import random
 import re
-import traceback
 from io import BytesIO
 
 import discord
-from data.model.tag import Tag
-from data.services.guild_service import guild_service
-from discord.commands import Option, slash_command
+from discord import app_commands
 from discord.ext import commands
 from discord.ext.commands.cooldowns import CooldownMapping
-from utils.autocompleters import tags_autocomplete
-from utils.config import cfg
-from utils.context import ChromeyContext, PromptData
-from utils.logger import logger
+
+from data.model.tag import Tag
+from data.services.guild_service import guild_service
+from utils import cfg, ChromeyContext, transform_context, PromptData
+from utils.framework.autocompleters import tags_autocomplete
+from utils.framework import nerds_and_up, whisper, PermissionsFailure
 from utils.views.menu import Menu
-from utils.message_cooldown import MessageTextBucket
-from utils.permissions.checks import (PermissionsFailure,
-                                      nerds_and_up, whisper)
-from utils.permissions.slash_perms import slash_perms
+from utils.framework.cooldown import MessageTextBucket
 
 
 def format_tag_page(_, entries, current_page, all_pages):
@@ -40,8 +36,14 @@ class Tags(commands.Cog):
         self.tag_cooldown = CooldownMapping.from_cooldown(
             1, 5, MessageTextBucket.custom)
 
-    @slash_command(guild_ids=[cfg.guild_id], description="Display a tag")
-    async def tag(self, ctx: ChromeyContext, name: Option(str, description="Tag name", autocomplete=tags_autocomplete), args: Option(str, description="Arguments to pass to command (optional)", required=False, default=""), user_to_mention: Option(discord.Member, description="User to mention in the response", required=False)):
+    tags = app_commands.Group(name="tags", description="Interact with tags", guild_ids=[cfg.guild_id])
+
+    @app_commands.command(description="Display a tag")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(name="Tag name", args="Arguments to pass to command (optional)", user_to_mention="User to mention in the response")
+    @app_commands.autocomplete(name=tags_autocomplete)
+    @transform_context
+    async def tag(self, ctx: ChromeyContext, name: str, args: str = "", user_to_mention: discord.Member = None):
         """Displays a tag.
 
         Example usage
@@ -58,15 +60,15 @@ class Tags(commands.Cog):
         tag = guild_service.get_tag_by_name(name, bool(args))
         if tag is None:
             raise commands.BadArgument("That tag does not exist.")
-        
+
         file = tag.image.read()
         if file is not None:
             file = discord.File(BytesIO(file), filename="image.gif" if tag.image.content_type == "image/gif" else "image.png")
         response = self.tag_response(tag, args)
-        
+
         if user_to_mention is not None:
             response = f"Hey {user_to_mention.mention}, have a look at this!\n{response}"
-        
+
         await ctx.respond_or_edit(response, file=file)
 
     def tag_response(self, tag, args):
@@ -77,8 +79,10 @@ class Tags(commands.Cog):
             response = tag.content + " " + args
         return response
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="List all tags")
+    @app_commands.command(description="List all tags")
+    @app_commands.guilds(cfg.guild_id)
+    @whisper
+    @transform_context
     async def taglist(self, ctx: ChromeyContext):
         """List all tags
         """
@@ -91,49 +95,49 @@ class Tags(commands.Cog):
         menu = Menu(ctx, _tags, per_page=12, page_formatter=format_tag_page, whisper=ctx.whisper)
         await menu.start()
 
-    tags = discord.SlashCommandGroup("tags", "Interact with tags", guild_ids=[cfg.guild_id], permissions=slash_perms.nerds_and_up())
+    @app_commands.command(description="Search for a tag by name")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(command_name="Name of tag to search for")
+    @app_commands.autocomplete(command_name=tags_autocomplete)
+    @whisper
+    @transform_context
+    async def search(self, ctx: ChromeyContext, command_name: str):
+        """Search through commands for matching name by keyword"""
 
-    @whisper()
-    @slash_command(guild_ids=[cfg.guild_id], description="Search for a tag by name")
-    async def search(self, ctx: ChromeyContext, command_name: Option(str, description="Name of tag to search for", autocomplete=tags_autocomplete)):
-        """Search through commands for matching name by keyword
-        
-        Example usage
-        --------------
-        !search cros
-        """
-        
         # ensure command name doesn't have illegal chars
         pattern = re.compile("^[a-zA-Z0-9_-]*$")
         if (not pattern.match(command_name)):
             raise commands.BadArgument("The command name should only be alphanumeric characters with `_` and `-`!\nExample usage`!search cam-sucks`")
-            
+
         # always store command name as lowercase for case insensitivity
         command_name = command_name.lower()
 
         res = sorted(guild_service.get_guild().tags, key=lambda tag: tag.name)
-        match = [ command for command in res if command_name in command.name ]
+        match = [command for command in res if command_name in command.name]
 
         if len(match) == 0:
             raise commands.BadArgument(f'No commands found with that name!')
-        #send paginated results
-        
+
         menu = Menu(ctx, match, per_page=12, page_formatter=format_tag_page, whisper=ctx.whisper)
         await menu.start()
 
     @nerds_and_up()
-    @tags.command(guild_ids=[cfg.guild_id], description="Add a new tag")
-    async def add(self, ctx: ChromeyContext, name: str, args: Option(bool)) -> None:
+    @tags.command(description="Add a new tag")
+    @app_commands.describe(name="Name of the tag", args="Whether the tag supports arguments")
+    @transform_context
+    async def add(self, ctx: ChromeyContext, name: str, args: bool) -> None:
         """Add a tag. Optionally attach an image. (Genius only)
 
         Example usage
         -------------
-        /addtag roblox
+        /tags add name:roblox args:True
 
         Parameters
         ----------
         name : str
             "Name of the tag"
+        args : bool
+            "Whether the tag supports arguments"
 
         """
 
@@ -193,18 +197,20 @@ class Tags(commands.Cog):
         await ctx.respond(f"Added new tag!", file=_file or discord.utils.MISSING, embed=await self.prepare_tag_embed(tag))
 
     @nerds_and_up()
-    @tags.command(guild_ids=[cfg.guild_id], description="Delete a tag")
+    @tags.command(description="Delete a tag")
+    @app_commands.describe(_id="ID of the tag to delete")
+    @transform_context
     async def delete(self, ctx: ChromeyContext, _id: int):
         """Delete tag (geniuses only)
 
         Example usage
         --------------
-        /deltag name:<tagname>
+        /tags delete _id:<id>
 
         Parameters
         ----------
-        name : str
-            "Name of tag to delete"
+        _id : int
+            "ID of tag to delete"
 
         """
 
@@ -243,28 +249,6 @@ class Tags(commands.Cog):
             text=f"Added by {tag.added_by_tag} | Used {tag.use_count} times")
         return embed
 
-    @search.error
-    @tag.error
-    @taglist.error
-    @delete.error
-    @add.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
-
-
-def setup(bot):
-    bot.add_cog(Tags(bot))
+async def setup(bot):
+    await bot.add_cog(Tags(bot))

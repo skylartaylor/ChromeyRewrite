@@ -1,15 +1,11 @@
 import discord
-from discord.commands import Option, slash_command
+from discord import app_commands
 from discord.ext import commands
 
-import traceback
 from data.services.guild_service import guild_service
 from data.services.user_service import user_service
-from utils.config import cfg
-from utils.logger import logger
-from utils.context import ChromeyContext, PromptData
-from utils.permissions.checks import PermissionsFailure, admin_and_up, mod_and_up
-from utils.permissions.slash_perms import slash_perms
+from utils import cfg, ChromeyContext, transform_context, PromptData
+from utils.framework import PermissionsFailure, admin_and_up, mod_and_up
 from utils.views.confirm import Confirm
 
 
@@ -17,9 +13,12 @@ class AntiRaid(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    @app_commands.command(description="Add a phrase to the raid filter.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(phrase="Phrase to add")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Add a phrase to the raid filter.", permissions=slash_perms.mod_and_up())
-    async def raid(self, ctx: ChromeyContext, phrase: Option(str, description="Phrase to add")) -> None:
+    @transform_context
+    async def raid(self, ctx: ChromeyContext, phrase: str) -> None:
         """Adds a phrase to the raid filter.
 
         Example usage
@@ -30,7 +29,7 @@ class AntiRaid(commands.Cog):
         ----------
         phrase : str
             "Phrase to add"
-            
+
         """
 
         # these are phrases that when said by a whitename, automatically bans them.
@@ -41,8 +40,10 @@ class AntiRaid(commands.Cog):
         else:
             await ctx.send_success(description=f"Added `{phrase}` to the raid phrase list!", delete_after=5)
 
+    @app_commands.command(description="Add a list of (newline-separated) phrases to the raid filter.")
+    @app_commands.guilds(cfg.guild_id)
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Add a list of (newline-separated) phrases to the raid filter.", permissions=slash_perms.admin_and_up())
+    @transform_context
     async def batchraid(self, ctx: ChromeyContext) -> None:
         """Add a list of (newline-separated) phrases to the raid filter.
 
@@ -67,15 +68,14 @@ class AntiRaid(commands.Cog):
         if phrases is None:
             return
 
-        async with ctx.typing():
-            phrases = list(set(phrases.split("\n")))
-            phrases = [phrase.strip() for phrase in phrases]
+        phrases = list(set(phrases.split("\n")))
+        phrases = [phrase.strip() for phrase in phrases]
 
-            phrases_contenders = set(phrases)
-            phrases_already_in_db = set([phrase.word for phrase in guild_service.get_guild().raid_phrases])
+        phrases_contenders = set(phrases)
+        phrases_already_in_db = set([phrase.word for phrase in guild_service.get_guild().raid_phrases])
 
-            duplicate_count = len(phrases_already_in_db & phrases_contenders) # count how many duplicates we have
-            new_phrases = list(phrases_contenders - phrases_already_in_db)
+        duplicate_count = len(phrases_already_in_db & phrases_contenders)  # count how many duplicates we have
+        new_phrases = list(phrases_contenders - phrases_already_in_db)
 
         if not new_phrases:
             raise commands.BadArgument("All the phrases you supplied are already in the database.")
@@ -97,18 +97,19 @@ class AntiRaid(commands.Cog):
         do_add = view.value
 
         if do_add:
-            async with ctx.typing():
-                for phrase in new_phrases:
-                    guild_service.add_raid_phrase(phrase)
+            for phrase in new_phrases:
+                guild_service.add_raid_phrase(phrase)
 
             await ctx.send_success(f"Added {len(new_phrases)} phrases to the raid filter.")
         else:
             await ctx.send_warning("Cancelled.")
 
-
+    @app_commands.command(description="Remove a phrase from the raid filter.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(phrase="Phrase to remove")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Remove a phrase from the raid filter.", permissions=slash_perms.mod_and_up())
-    async def removeraid(self, ctx: ChromeyContext, phrase: Option(str, description="Phrase to remove")) -> None:
+    @transform_context
+    async def removeraid(self, ctx: ChromeyContext, phrase: str) -> None:
         """Removes a phrase from the raid filter.
 
         Example usage
@@ -119,7 +120,7 @@ class AntiRaid(commands.Cog):
         ----------
         phrase : str
             "Phrase to remove"
-            
+
         """
 
         word = phrase.lower()
@@ -133,20 +134,23 @@ class AntiRaid(commands.Cog):
         else:
             raise commands.BadArgument("That word is not a raid phrase.")
 
+    @app_commands.command(description="Toggle banning of *today's* new accounts in join spam detector.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(mode="True if you don't want to ban, False otherwise")
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Toggle banning of *today's* new accounts in join spam detector.", permissions=slash_perms.mod_and_up())
-    async def spammode(self, ctx: ChromeyContext, mode: Option(bool, description="True if you don't want to ban, False otherwise", required=False) = None) -> None:
+    @transform_context
+    async def spammode(self, ctx: ChromeyContext, mode: bool = None) -> None:
         """Toggles banning of *today's* new accounts in join spam detector.
 
         Example usage
         --------------
         /spammode mode:<mode>
-        
+
         Parameters
         ----------
         mode : bool
             "Should we ban today's new accounts in the join spam detector?"
-            
+
         """
 
         if mode is None:
@@ -155,22 +159,25 @@ class AntiRaid(commands.Cog):
         guild_service.set_spam_mode(mode)
         await ctx.send_success(description=f"We {'**will ban**' if mode else 'will **not ban**'} accounts created today in join spam filter.")
 
+    @app_commands.command(description="Verify a user so they won't be banned by antiraid filters.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(user="User to verify", mode="Value to set this user's verification to")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Verify a user so they won't be banned by antiraid filters.", permissions=slash_perms.admin_and_up())
-    async def verify(self, ctx: ChromeyContext, user: Option(discord.Member, description="User to verify"), mode: Option(bool, required=False) = None) -> None:
+    @transform_context
+    async def verify(self, ctx: ChromeyContext, user: discord.Member, mode: bool = None) -> None:
         """Verifies a user so they won't be banned by antiraid filters.
 
         Example usage
         --------------
         /verify @user
-        
+
         Parameters
         ----------
         user : discord.Member
             "User to verify"
         mode : bool, optional
             "Value to set this user's verification to"
-            
+
         """
 
         profile = user_service.get_user(user.id)
@@ -183,16 +190,19 @@ class AntiRaid(commands.Cog):
 
         await ctx.send_success(description=f"{'**Verified**' if profile.raid_verified else '**Unverified**'} user {user.mention}.")
 
+    @app_commands.command(description="Lock a channel.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(channel="Channel to lock")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Lock a channel.", permissions=slash_perms.admin_and_up())
-    async def lock(self,  ctx: ChromeyContext, channel: Option(discord.TextChannel, description="Channel to lock", required=False) = None):
+    @transform_context
+    async def lock(self, ctx: ChromeyContext, channel: discord.TextChannel = None):
         """Lock a channel (admin only)
 
         Example usage
         --------------
         /lock
         /lock #channel
-            
+
         Parameters
         ----------
         channel : discord.TextChannel, optional
@@ -201,22 +211,25 @@ class AntiRaid(commands.Cog):
 
         if channel is None:
             channel = ctx.channel
-            
+
         if await self.lock_unlock_channel(ctx, channel, True) is not None:
             await ctx.send_success(f"Locked {channel.mention}!")
         else:
             raise commands.BadArgument(f"{channel.mention} already locked or my permissions are wrong.")
 
+    @app_commands.command(description="Unlock a channel.")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(channel="Channel to unlock")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Unlock a channel.", permissions=slash_perms.admin_and_up())
-    async def unlock(self,  ctx: ChromeyContext, channel: Option(discord.TextChannel, description="Channel to unlock", required=False)  = None):
+    @transform_context
+    async def unlock(self, ctx: ChromeyContext, channel: discord.TextChannel = None):
         """Unlock a channel (admin only)
 
         Example usage
         --------------
-        /unlock 
+        /unlock
         /unlock #channel
-            
+
         Parameters
         ----------
         channel : discord.TextChannel, optional
@@ -225,15 +238,18 @@ class AntiRaid(commands.Cog):
 
         if channel is None:
             channel = ctx.channel
-            
+
         if await self.lock_unlock_channel(ctx, channel) is not None:
             await ctx.send_success(f"Unlocked {channel.mention}!")
         else:
             raise commands.BadArgument(f"{channel.mention} already unlocked or my permissions are wrong.")
 
+    @app_commands.command(description="Mark a channel as automatically freezable during a raid")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(channel="Channel to mark freezeable")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Mark a channel as automatically freezable during a raid", permissions=slash_perms.admin_and_up())
-    async def freezeable(self,  ctx: ChromeyContext, channel: Option(discord.TextChannel, description="Channel to mark freezeable", required=False) = None):
+    @transform_context
+    async def freezeable(self, ctx: ChromeyContext, channel: discord.TextChannel = None):
         """Mark a channel as automatically freezable during a raid (admin only)
 
         Parameters
@@ -245,34 +261,39 @@ class AntiRaid(commands.Cog):
         channel = channel or ctx.channel
         if channel.id in guild_service.get_locked_channels():
             raise commands.BadArgument("That channel is already lockable.")
-        
+
         guild_service.add_locked_channels(channel.id)
         await ctx.send_success(f"Added {channel.mention} as lockable channel!")
 
+    @app_commands.command(description="Mark a channel as automatically not freezable during a raid")
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.describe(channel="Channel to mark as not freezeable")
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Mark a channel as automatically not freezable during a raid", permissions=slash_perms.admin_and_up())
-    async def unfreezeable(self,  ctx: ChromeyContext, channel: Option(discord.TextChannel, description="Channel to mark as not freezeable", required=False) = None):
+    @transform_context
+    async def unfreezeable(self, ctx: ChromeyContext, channel: discord.TextChannel = None):
         channel = channel or ctx.channel
         if channel.id not in guild_service.get_locked_channels():
             raise commands.BadArgument("That channel isn't already lockable.")
-        
+
         guild_service.remove_locked_channels(channel.id)
         await ctx.send_success(f"Removed {channel.mention} as lockable channel!")
-            
+
+    @app_commands.command(description="Freeze all channels")
+    @app_commands.guilds(cfg.guild_id)
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Freeze all channels", permissions=slash_perms.admin_and_up())
-    async def freeze(self, ctx):
+    @transform_context
+    async def freeze(self, ctx: ChromeyContext):
         """Freeze all channels (admin only)
 
         Example usage
         --------------
         /freeze
         """
-        
+
         channels = guild_service.get_locked_channels()
         if not channels:
             raise commands.BadArgument("No freezeable channels! Set some using `/freezeable`.")
-        
+
         locked = []
         await ctx.defer()
         for channel in channels:
@@ -280,16 +301,17 @@ class AntiRaid(commands.Cog):
             if channel is not None:
                 if await self.lock_unlock_channel(ctx, channel, lock=True):
                     locked.append(channel)
-        
-        if locked:              
+
+        if locked:
             await ctx.send_success(f"Locked {len(locked)} channels!")
         else:
             raise commands.BadArgument("Server is already locked or my permissions are wrong.")
-        
-    
+
+    @app_commands.command(description="Unfreeze all channels")
+    @app_commands.guilds(cfg.guild_id)
     @admin_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Unfreeze all channels", permissions=slash_perms.admin_and_up())
-    async def unfreeze(self, ctx):
+    @transform_context
+    async def unfreeze(self, ctx: ChromeyContext):
         """Unreeze all channels (admin only)
 
         Example usage
@@ -300,7 +322,7 @@ class AntiRaid(commands.Cog):
         channels = guild_service.get_locked_channels()
         if not channels:
             raise commands.BadArgument("No unfreezeable channels! Set some using `/freezeable`.")
-        
+
         unlocked = []
         await ctx.defer()
         for channel in channels:
@@ -308,58 +330,30 @@ class AntiRaid(commands.Cog):
             if channel is not None:
                 if await self.lock_unlock_channel(ctx, channel, lock=None):
                     unlocked.append(channel)
-        
-        if unlocked:              
+
+        if unlocked:
             await ctx.send_success(f"Unlocked {len(unlocked)} channels!")
         else:
             raise commands.BadArgument("Server is already unlocked or my permissions are wrong.")
 
-    async def lock_unlock_channel(self,  ctx: ChromeyContext, channel, lock=None):
+    async def lock_unlock_channel(self, ctx: ChromeyContext, channel, lock=None):
         default_role = ctx.guild.default_role
-        
+
         default_perms = channel.overwrites_for(default_role)
 
-        if lock and default_perms.send_message:
+        if lock and default_perms.send_messages:
             default_perms.send_messages = False
         elif lock is None and (not default_perms.send_messages):
             default_perms.send_messages = True
         else:
             return
- 
+
         try:
             await channel.set_permissions(default_role, overwrite=default_perms, reason="Locked!" if lock else "Unlocked!")
             return True
         except Exception:
             return
 
-    @lock.error
-    @unlock.error
-    @freezeable.error
-    @unfreezeable.error
-    @freeze.error
-    @unfreeze.error
-    @verify.error
-    @spammode.error
-    @removeraid.error
-    @batchraid.error
-    @raid.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
-            error = error.original
-        
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
-                or isinstance(error, commands.NoPrivateMessage)):
-            await ctx.send_error(error)
-        else:
-            await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
-            logger.error(traceback.format_exc())
 
-
-def setup(bot):
-    bot.add_cog(AntiRaid(bot))
+async def setup(bot):
+    await bot.add_cog(AntiRaid(bot))
