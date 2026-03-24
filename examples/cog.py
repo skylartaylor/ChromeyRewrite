@@ -1,13 +1,14 @@
 import discord
-from discord.commands import Option, slash_command
+from discord import app_commands
 from discord.ext import commands
 
+import logging
 import traceback
-from utils.logger import logger
 from utils.config import cfg
-from utils.context import ChromeyContext
-from utils.permissions.checks import PermissionsFailure, mod_and_up, whisper
-from utils.permissions.slash_perms import slash_perms
+from utils.context import ChromeyContext, transform_context
+from utils.framework import PermissionsFailure, mod_and_up, whisper
+
+logger = logging.getLogger(__name__)
 
 """
 Make sure to add the cog to the initial_extensions list
@@ -19,30 +20,30 @@ class CogName(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    @whisper()
+    @app_commands.guilds(cfg.guild_id)
+    @app_commands.command(description="Make bot say something")
+    @transform_context
+    @whisper
     @mod_and_up()
-    @slash_command(guild_ids=[cfg.guild_id], description="Make bot say something", permissions=slash_perms.mod_and_up())
-    async def say(self, ctx: ChromeyContext, *, message: Option(str, description="Message to send")):
+    async def say(self, ctx: ChromeyContext, message: str):
         await ctx.respond(message, ephemeral=ctx.whisper)
 
     @say.error
-    async def info_error(self,  ctx: ChromeyContext, error):
-        if isinstance(error, discord.ApplicationCommandInvokeError):
+    async def info_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
+        if isinstance(error, app_commands.CommandInvokeError):
             error = error.original
 
-        if (isinstance(error, commands.MissingRequiredArgument)
-            or isinstance(error, PermissionsFailure)
-            or isinstance(error, commands.BadArgument)
-            or isinstance(error, commands.BadUnionArgument)
-            or isinstance(error, commands.MissingPermissions)
-            or isinstance(error, commands.BotMissingPermissions)
-            or isinstance(error, commands.MaxConcurrencyReached)
+        if (isinstance(error, PermissionsFailure)
+            or isinstance(error, app_commands.MissingPermissions)
+            or isinstance(error, app_commands.BotMissingPermissions)
                 or isinstance(error, commands.NoPrivateMessage)):
+            ctx = ChromeyContext(interaction)
             await ctx.send_error(error)
         else:
+            ctx = ChromeyContext(interaction)
             await ctx.send_error("A fatal error occured. Tell <@109705860275539968> about this.")
             logger.error(traceback.format_exc())
 
 
-def setup(bot):
-    bot.add_cog(CogName(bot))
+async def setup(bot):
+    await bot.add_cog(CogName(bot))
